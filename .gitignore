@@ -30,8 +30,9 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
+# local files
 .env*.local
+cheat-sheet.txt
 
 # typescript
 *.tsbuildinfo

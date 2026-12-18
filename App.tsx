@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { loadOrCreateDeviceIdentity } from "./deviceIdentity";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -16,25 +17,44 @@ import {
   SafeAreaView,
 } from "react-native-safe-area-context";
 
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+import WavesLineWebLayout from "./WavesLineWebLayout";
+
 type Screen = "chats" | "topics" | "messages";
 type ChatKind = "dm" | "group";
 
-type Message = {
+// Demo contact record. Later, id will be derived from a public identity key.
+export type Contact = {
+  id: string;
+  displayName: string;
+};
+
+export type Message = {
   id: string;
   author: string;
   text: string;
   time: string;
 };
 
-type Topic = {
+export type Subtopic = {
   id: string;
   title: string;
   description: string;
   messages: Message[];
 };
 
-type Chat = {
+export type Topic = {
   id: string;
+  title: string;
+  description: string;
+  messages: Message[];
+  subtopics?: Subtopic[];
+};
+
+export type Chat = {
+  id: string;
+  memberIds: string[];
   name: string;
   kind: ChatKind;
   initials: string;
@@ -42,9 +62,23 @@ type Chat = {
   topics: Topic[];
 };
 
+export type PersistedAppData = {
+  chats: Chat[];
+  contacts: Contact[];
+};
+
+const STORAGE_KEY = "wavesline:local-data:v1";
+
+const initialContacts: Contact[] = [
+  { id: "contact-mira", displayName: "Mira" },
+  { id: "contact-jonah", displayName: "Jonah" },
+  { id: "contact-kai", displayName: "Kai" },
+];
+
 const initialChats: Chat[] = [
   {
     id: "chat-mira",
+    memberIds: ["contact-mira"],
     name: "Mira",
     kind: "dm",
     initials: "MI",
@@ -86,6 +120,7 @@ const initialChats: Chat[] = [
   },
 {
   id: "chat-jonah",
+  memberIds: ["contact-jonah"],
   name: "Jonah",
   kind: "dm",
   initials: "JO",
@@ -108,6 +143,7 @@ const initialChats: Chat[] = [
 },
 {
   id: "chat-friends",
+  memberIds: ["contact-mira", "contact-jonah", "contact-kai"],
   name: "Weekend crew",
   kind: "group",
   initials: "WC",
@@ -163,6 +199,7 @@ function currentTime(): string {
 }
 
 function AppContent() {
+  const [isHydrated, setIsHydrated] = useState(false);
   const [chats, setChats] = useState<Chat[]>(initialChats);
   const [screen, setScreen] = useState<Screen>("chats");
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
@@ -171,10 +208,182 @@ function AppContent() {
   const [newTopicTitle, setNewTopicTitle] = useState("");
   const [isAddingTopic, setIsAddingTopic] = useState(false);
 
+  const [contacts, setContacts] = useState<Contact[]>(initialContacts);
+
+  const [isAddingContact, setIsAddingContact] = useState(false);
+  const [newContactName, setNewContactName] = useState("");
+
+  const [isCreatingGroup, setIsCreatingGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
+
+  const [myPublicKeyHex, setMyPublicKeyHex] = useState<string | null>(null);
+  const [identityError, setIdentityError] = useState<string | null>(null);
+
   const selectedChat = chats.find((chat) => chat.id === selectedChatId);
   const selectedTopic = selectedChat?.topics.find(
     (topic) => topic.id === selectedTopicId,
   );
+
+  useEffect(() => {
+    let active = true;
+
+    void loadOrCreateDeviceIdentity()
+    .then((identity) => {
+      if (active) {
+        setMyPublicKeyHex(identity.publicKeyHex);
+      }
+    })
+    .catch((error: unknown) => {
+      if (active) {
+        setIdentityError(
+          error instanceof Error ? error.message : "Could not load identity.",
+        );
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let stillMounted = true;
+
+    async function loadSavedData() {
+      try {
+        const stored = await AsyncStorage.getItem(STORAGE_KEY);
+
+        if (!stillMounted) return;
+
+        if (stored) {
+          const parsed = JSON.parse(stored) as Partial<PersistedAppData>;
+
+          if (
+            Array.isArray(parsed.chats) &&
+            Array.isArray(parsed.contacts)
+          ) {
+            setChats(parsed.chats);
+            setContacts(parsed.contacts);
+          }
+        }
+      } catch (error) {
+        console.warn("Could not load saved WavesLine data:", error);
+      } finally {
+        if (stillMounted) {
+          setIsHydrated(true);
+        }
+      }
+    }
+
+    void loadSavedData();
+
+    return () => {
+      stillMounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+
+    async function saveData() {
+      try {
+        const data: PersistedAppData = { chats, contacts };
+        await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      } catch (error) {
+        console.warn("Could not save WavesLine data:", error);
+      }
+    }
+
+    void saveData();
+  }, [chats, contacts, isHydrated]);
+
+  function toggleGroupMember(contactId: string) {
+    setSelectedMemberIds((currentIds) =>
+    currentIds.includes(contactId)
+    ? currentIds.filter((id) => id !== contactId)
+    : [...currentIds, contactId],
+    );
+  }
+
+  function createContact() {
+    const displayName = newContactName.trim();
+    if (!displayName) return;
+
+    const now = Date.now();
+    const contactId = `demo-contact-${now}`;
+    const initials =
+    displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0))
+    .join("")
+    .slice(0, 2)
+    .toUpperCase() || "??";
+
+    const contact: Contact = { id: contactId, displayName };
+
+    const newChat: Chat = {
+      id: `dm-${now}`,
+      name: displayName,
+      kind: "dm",
+      memberIds: [contactId],
+      initials,
+      color: "#5576C8",
+      topics: [
+        {
+          id: `topic-general-${now}`,
+          title: "General",
+          description: "The main conversation",
+          messages: [],
+        },
+      ],
+    };
+
+    setContacts((current) => [...current, contact]);
+    setChats((current) => [newChat, ...current]);
+    setNewContactName("");
+    setIsAddingContact(false);
+  }
+
+  function createGroup() {
+    const name = newGroupName.trim();
+    if (!name || selectedMemberIds.length === 0) return;
+
+    const now = Date.now();
+    const initials =
+    name
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0))
+    .join("")
+    .slice(0, 2)
+    .toUpperCase() || "GR";
+
+    const newChat: Chat = {
+      id: `group-${now}`,
+      name,
+      kind: "group",
+      memberIds: [...selectedMemberIds],
+      initials,
+      color: "#278D82",
+      topics: [
+        {
+          id: `topic-general-${now}`,
+          title: "General",
+          description: "The group’s main conversation",
+          messages: [],
+        },
+      ],
+    };
+
+    setChats((current) => [newChat, ...current]);
+    setNewGroupName("");
+    setSelectedMemberIds([]);
+    setIsCreatingGroup(false);
+    setSelectedChatId(newChat.id);
+    setScreen("topics");
+  }
 
   function openChat(chat: Chat) {
     setSelectedChatId(chat.id);
@@ -256,6 +465,66 @@ function AppContent() {
     setDraft("");
   }
 
+  function sendWebMessage(
+    chatId: string,
+    topicId: string,
+    subtopicId: string | null,
+    text: string,
+  ) {
+    const message = {
+      id: `message-${Date.now()}`,
+      author: "You",
+      text,
+      time: new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    };
+
+    setChats((current) =>
+    current.map((chat) => {
+      if (chat.id !== chatId) return chat;
+
+      return {
+        ...chat,
+        topics: chat.topics.map((topic) => {
+          if (topic.id !== topicId) return topic;
+
+          if (subtopicId === null) {
+            return {
+              ...topic,
+              messages: [...topic.messages, message],
+            };
+          }
+
+          return {
+            ...topic,
+            subtopics: (topic.subtopics ?? []).map((subtopic) =>
+            subtopic.id === subtopicId
+            ? { ...subtopic, messages: [...subtopic.messages, message] }
+            : subtopic,
+            ),
+          };
+        }),
+      };
+    }),
+    );
+  }
+
+  if (!isHydrated) {
+    return null;
+  }
+
+  if (Platform.OS === "web") {
+    return (
+      <WavesLineWebLayout
+      chats={chats}
+      onSendMessage={sendWebMessage}
+      />
+    );
+  }
+
+
   if (screen === "chats") {
     const directChats = chats.filter((chat) => chat.kind === "dm");
     const groupChats = chats.filter((chat) => chat.kind === "group");
@@ -265,7 +534,7 @@ function AppContent() {
       <StatusBar barStyle="light-content" />
       <View style={styles.container}>
       <View style={styles.pageHeader}>
-      <Text style={styles.eyebrow}>WAVELINE · TEXT PROTOTYPE</Text>
+      <Text style={styles.eyebrow}>WAVESLINE IRL · TEXT PROTOTYPE</Text>
       <Text style={styles.pageTitle}>Conversations</Text>
       <Text style={styles.pageSubtitle}>
       Choose a person or group, then open a topic.
@@ -273,6 +542,143 @@ function AppContent() {
       </View>
 
       <ScrollView contentContainerStyle={styles.listContent}>
+      <View style={styles.actionRow}>
+      <Pressable
+      style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}
+      onPress={() => {
+        setIsAddingContact((current) => !current);
+        setIsCreatingGroup(false);
+      }}
+      >
+      <Text style={styles.actionButtonText}>＋ Add contact</Text>
+      </Pressable>
+
+      <Pressable
+      style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}
+      onPress={() => {
+        setIsCreatingGroup((current) => !current);
+        setIsAddingContact(false);
+      }}
+      >
+      <Text style={styles.actionButtonText}>＋ Create group</Text>
+      </Pressable>
+      </View>
+
+      {isAddingContact && (
+        <View style={styles.newTopicForm}>
+        <Text style={styles.formLabel}>ADD DEMO CONTACT</Text>
+        <Text style={styles.formHint}>
+        Local placeholder only. No account or network connection is created.
+        </Text>
+
+        <TextInput
+        value={newContactName}
+        onChangeText={setNewContactName}
+        placeholder="Contact display name"
+        placeholderTextColor={colors.mutedText}
+        style={styles.textInput}
+        autoCapitalize="words"
+        returnKeyType="done"
+        onSubmitEditing={createContact}
+        />
+
+        <View style={styles.formButtons}>
+        <Pressable
+        style={styles.secondaryButton}
+        onPress={() => {
+          setIsAddingContact(false);
+          setNewContactName("");
+        }}
+        >
+        <Text style={styles.secondaryButtonText}>Cancel</Text>
+        </Pressable>
+
+        <Pressable style={styles.primaryButton} onPress={createContact}>
+        <Text style={styles.primaryButtonText}>Add contact</Text>
+        </Pressable>
+        </View>
+        </View>
+      )}
+
+      {isCreatingGroup && (
+        <View style={styles.newTopicForm}>
+        <Text style={styles.formLabel}>CREATE DEMO GROUP</Text>
+        <Text style={styles.formHint}>
+        Choose at least one contact. You are included automatically.
+        </Text>
+
+        <TextInput
+        value={newGroupName}
+        onChangeText={setNewGroupName}
+        placeholder="Group name"
+        placeholderTextColor={colors.mutedText}
+        style={styles.textInput}
+        autoCapitalize="words"
+        />
+
+        {contacts.map((contact) => {
+          const selected = selectedMemberIds.includes(contact.id);
+
+          return (
+            <Pressable
+            key={contact.id}
+            style={({ pressed }) => [
+              styles.memberOption,
+              selected && styles.memberOptionSelected,
+              pressed && styles.pressed,
+            ]}
+            onPress={() => toggleGroupMember(contact.id)}
+            >
+            <View
+            style={[
+              styles.memberCheckbox,
+              selected && styles.memberCheckboxSelected,
+            ]}
+            >
+            <Text style={styles.memberCheckboxMark}>
+            {selected ? "✓" : ""}
+            </Text>
+            </View>
+            <Text style={styles.memberName}>{contact.displayName}</Text>
+            </Pressable>
+          );
+        })}
+
+        {identityError ? (
+          <Text style={styles.formHint}>Identity error: {identityError}</Text>
+        ) : myPublicKeyHex ? (
+          <Text selectable style={styles.formHint}>
+          My public key: {myPublicKeyHex}
+          </Text>
+        ) : (
+          <Text style={styles.formHint}>Creating device identity…</Text>
+        )}
+
+        <View style={styles.formButtons}>
+        <Pressable
+        style={styles.secondaryButton}
+        onPress={() => {
+          setIsCreatingGroup(false);
+          setNewGroupName("");
+          setSelectedMemberIds([]);
+        }}
+        >
+        <Text style={styles.secondaryButtonText}>Cancel</Text>
+        </Pressable>
+
+        <Pressable
+        style={[
+          styles.primaryButton,
+          selectedMemberIds.length === 0 && styles.buttonDisabled,
+        ]}
+        disabled={selectedMemberIds.length === 0}
+        onPress={createGroup}
+        >
+        <Text style={styles.primaryButtonText}>Create group</Text>
+        </Pressable>
+        </View>
+        </View>
+      )}
       <Text style={styles.sectionTitle}>DIRECT MESSAGES</Text>
 
       {directChats.map((chat) => (
@@ -284,12 +690,16 @@ function AppContent() {
       </Text>
 
       {groupChats.map((chat) => (
-        <ChatCard key={chat.id} chat={chat} onPress={() => openChat(chat)} />
+        <ChatCard
+        key={chat.id}
+        chat={chat}
+        onPress={() => openChat(chat)}
+        />
       ))}
       </ScrollView>
 
       <Text style={styles.footerNote}>
-      Demo data only · messages are not sent to other people
+      Demo data only · {initialContacts.length} demo contacts · messages are not sent to other people
       </Text>
       </View>
       </SafeAreaView>
@@ -369,7 +779,7 @@ function AppContent() {
     );
   }
 
-  if (!selectedTopic) {
+  if (!selectedChat || !selectedTopic) {
     return null;
   }
 
@@ -882,6 +1292,72 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: "700",
     lineHeight: 26,
+  },
+  actionRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginBottom: 18,
+  },
+  actionButton: {
+    alignItems: "center",
+    backgroundColor: colors.panelRaised,
+    borderColor: colors.border,
+    borderRadius: 12,
+    borderWidth: 1,
+    flex: 1,
+    justifyContent: "center",
+    minHeight: 48,
+  },
+  actionButtonText: {
+    color: colors.accent,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  formHint: {
+    color: colors.secondaryText,
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 12,
+  },
+  memberOption: {
+    alignItems: "center",
+    backgroundColor: colors.panelRaised,
+    borderColor: colors.border,
+    borderRadius: 10,
+    borderWidth: 1,
+    flexDirection: "row",
+    marginTop: 8,
+    minHeight: 44,
+    paddingHorizontal: 10,
+  },
+  memberOptionSelected: {
+    borderColor: colors.accent,
+  },
+  memberCheckbox: {
+    alignItems: "center",
+    borderColor: colors.mutedText,
+    borderRadius: 5,
+    borderWidth: 1,
+    height: 20,
+    justifyContent: "center",
+    marginRight: 10,
+    width: 20,
+  },
+  memberCheckboxSelected: {
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
+  },
+  memberCheckboxMark: {
+    color: colors.background,
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  memberName: {
+    color: colors.text,
+    fontSize: 14,
+  },
+  buttonDisabled: {
+    opacity: 0.45,
   },
 });
 
