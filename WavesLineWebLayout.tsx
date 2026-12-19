@@ -1,3 +1,4 @@
+// Import modules
 import { useEffect, useState } from "react";
 import {
     Pressable,
@@ -7,7 +8,11 @@ import {
     useWindowDimensions,
     View,
 } from "react-native";
+
+// Import from files
 import type { Chat, Subtopic } from "./App";
+import AccountPanel from "./AccountPanel";
+import { colors as themeColors } from "./theme";
 
 type Topic = Chat["topics"][number];
 type Pane = "sessions" | "topics" | "messages";
@@ -23,17 +28,17 @@ type Props = {
 };
 
 const colors = {
-    background: "#07131B",
-    panel: "#0B1B24",
-    panelRaised: "#102833",
-    panelSelected: "#163540",
-    border: "#203B46",
-    text: "#EDF7F5",
-    muted: "#8DA5AC",
-    accent: "#69E2CE",
-    accentSoft: "#B9E5C7",
-    ownBubble: "#164C4A",
-    otherBubble: "#122934",
+    background: themeColors.background,
+    panel: themeColors.surface,
+    panelRaised: themeColors.surfaceRaised,
+    panelSelected: themeColors.accentSoft,
+    border: themeColors.border,
+    text: themeColors.text,
+    muted: themeColors.textMuted,
+    accent: themeColors.accent,
+    accentSoft: themeColors.textMuted,
+    ownBubble: themeColors.accentSoft,
+    otherBubble: themeColors.surfaceRaised,
 };
 
 export default function WavesLineWebLayout({
@@ -172,6 +177,8 @@ export default function WavesLineWebLayout({
             <Text style={styles.brandSubtitle}>PRIVATE CHANNELS</Text>
             </View>
             </View>
+
+            <AccountPanel />
 
             <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>SESSIONS</Text>

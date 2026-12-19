@@ -1,5 +1,5 @@
+// Import modules
 import { useEffect, useState } from "react";
-import { loadOrCreateDeviceIdentity } from "./deviceIdentity";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -19,7 +19,12 @@ import {
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
+
+// Import from internal files
 import WavesLineWebLayout from "./WavesLineWebLayout";
+import { loadOrCreateDeviceKey } from "./identity/deviceService";
+import AccountPanel from "./AccountPanel";
+import { colors as themeColors } from "./theme";
 
 type Screen = "chats" | "topics" | "messages";
 type ChatKind = "dm" | "group";
@@ -179,16 +184,16 @@ const initialChats: Chat[] = [
 ];
 
 const colors = {
-  background: "#11141B",
-  panel: "#1A1F29",
-  panelRaised: "#222936",
-  border: "#303846",
-  text: "#F3F5F8",
-  secondaryText: "#A5AEBC",
-  mutedText: "#737E8E",
-  accent: "#75D6C2",
-  ownBubble: "#275D56",
-  otherBubble: "#252C38",
+  background: themeColors.background,
+  panel: themeColors.surface,
+  panelRaised: themeColors.surfaceRaised,
+  border: themeColors.border,
+  text: themeColors.text,
+  secondaryText: themeColors.textMuted,
+  mutedText: themeColors.textMuted,
+  accent: themeColors.accent,
+  ownBubble: themeColors.accentSoft,
+  otherBubble: themeColors.surfaceRaised,
 };
 
 function currentTime(): string {
@@ -228,7 +233,7 @@ function AppContent() {
   useEffect(() => {
     let active = true;
 
-    void loadOrCreateDeviceIdentity()
+    void loadOrCreateDeviceKey()
     .then((identity) => {
       if (active) {
         setMyPublicKeyHex(identity.publicKeyHex);
@@ -542,6 +547,7 @@ function AppContent() {
       </View>
 
       <ScrollView contentContainerStyle={styles.listContent}>
+      <AccountPanel />
       <View style={styles.actionRow}>
       <Pressable
       style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}
