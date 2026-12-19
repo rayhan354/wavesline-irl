@@ -1,3 +1,4 @@
+// Import modules
 import { useEffect, useState } from "react";
 import { loadOrCreateDeviceIdentity } from "./deviceIdentity";
 import {
@@ -19,7 +20,10 @@ import {
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
+
+// Import from internal files
 import WavesLineWebLayout from "./WavesLineWebLayout";
+import { loadOrCreateDeviceKey } from "./identity/deviceService";
 
 type Screen = "chats" | "topics" | "messages";
 type ChatKind = "dm" | "group";
@@ -228,7 +232,7 @@ function AppContent() {
   useEffect(() => {
     let active = true;
 
-    void loadOrCreateDeviceIdentity()
+    void loadOrCreateDeviceKey()
     .then((identity) => {
       if (active) {
         setMyPublicKeyHex(identity.publicKeyHex);
