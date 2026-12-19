@@ -2,12 +2,14 @@ import * as Crypto from "expo-crypto";
 import { keyStore } from "./keyStore";
 import {
     loadStoredAccountIdentity,
+    loadStoredDeviceLinkPackage,
     saveAccountIdentity,
 } from "./accountStorage";
 import type { AccountIdentity } from "./types";
 
-async function deriveAccountId(rootPublicKeyHex: string): Promise<string> {
-    // The prefix separates this use of SHA-256 from other hashes in the app.
+export async function deriveAccountId(
+    rootPublicKeyHex: string,
+): Promise<string> {
     const digest = await Crypto.digestStringAsync(
         Crypto.CryptoDigestAlgorithm.SHA256,
         `wavesline-account-v1:${rootPublicKeyHex}`,
@@ -22,13 +24,32 @@ Promise<AccountIdentity | null> {
     const rootKey = await keyStore.getPublicKey("account-root");
 
     if (rootKey === null) {
-        if (stored !== null) {
+        const linkPackage = await loadStoredDeviceLinkPackage();
+
+        if (linkPackage === null) {
+            if (stored !== null) {
+                throw new Error(
+                    "Account metadata exists without a root key or device-link authorization.",
+                );
+            }
+
+            return null;
+        }
+
+        if (
+            stored !== null &&
+            (stored.accountId !== linkPackage.account.accountId ||
+            stored.rootPublicKeyHex !== linkPackage.account.rootPublicKeyHex)
+        ) {
             throw new Error(
-                "Account metadata exists, but this installation has no account key.",
+                "Saved account metadata does not match the linked account.",
             );
         }
 
-        return null;
+        if (stored !== null) return stored;
+
+        await saveAccountIdentity(linkPackage.account);
+        return linkPackage.account;
     }
 
     const expectedAccountId = await deriveAccountId(rootKey.publicKeyHex);
@@ -46,7 +67,6 @@ Promise<AccountIdentity | null> {
         return stored;
     }
 
-    // Repair metadata if the root key was saved but metadata was not.
     const repairedIdentity: AccountIdentity = {
         schemaVersion: 1,
         accountId: expectedAccountId,

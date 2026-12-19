@@ -17,11 +17,28 @@ export type DeviceIdentity = {
     deviceLabel: string;
 };
 
+export type DeviceLinkRequest = {
+    schemaVersion: 1;
+    deviceId: string;
+    devicePublicKeyHex: string;
+    nonceHex: string;
+    requestedAt: number;
+    signatureHex: string;
+};
+
 export type DeviceCertificate = {
     schemaVersion: 1;
     accountId: string;
     deviceId: string;
     devicePublicKeyHex: string;
+    requestNonceHex: string;
     issuedAt: number;
     signatureHex: string;
+};
+
+export type DeviceLinkPackage = {
+    schemaVersion: 1;
+    account: AccountIdentity;
+    request: DeviceLinkRequest;
+    certificate: DeviceCertificate;
 };

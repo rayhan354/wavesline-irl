@@ -1,20 +1,66 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import type { AccountIdentity } from "./types";
+import type {
+    AccountIdentity,
+    DeviceCertificate,
+    DeviceLinkPackage,
+    DeviceLinkRequest,
+} from "./types";
 
 const ACCOUNT_STORAGE_KEY = "wavesline.account.metadata.v1";
+const LINK_PACKAGE_STORAGE_KEY = "wavesline.account.device-link.v1";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null;
+}
 
 function isAccountIdentity(value: unknown): value is AccountIdentity {
-    if (typeof value !== "object" || value === null) return false;
-
-    const record = value as Record<string, unknown>;
+    if (!isRecord(value)) return false;
 
     return (
-        record.schemaVersion === 1 &&
-        typeof record.accountId === "string" &&
-        typeof record.rootPublicKeyHex === "string" &&
-        typeof record.createdAt === "number" &&
-        (record.displayName === undefined ||
-        typeof record.displayName === "string")
+        value.schemaVersion === 1 &&
+        typeof value.accountId === "string" &&
+        typeof value.rootPublicKeyHex === "string" &&
+        typeof value.createdAt === "number" &&
+        (value.displayName === undefined ||
+        typeof value.displayName === "string")
+    );
+}
+
+function isDeviceLinkRequest(value: unknown): value is DeviceLinkRequest {
+    if (!isRecord(value)) return false;
+
+    return (
+        value.schemaVersion === 1 &&
+        typeof value.deviceId === "string" &&
+        typeof value.devicePublicKeyHex === "string" &&
+        typeof value.nonceHex === "string" &&
+        typeof value.requestedAt === "number" &&
+        typeof value.signatureHex === "string"
+    );
+}
+
+function isDeviceCertificate(value: unknown): value is DeviceCertificate {
+    if (!isRecord(value)) return false;
+
+    return (
+        value.schemaVersion === 1 &&
+        typeof value.accountId === "string" &&
+        typeof value.deviceId === "string" &&
+        typeof value.devicePublicKeyHex === "string" &&
+        typeof value.requestNonceHex === "string" &&
+        typeof value.issuedAt === "number" &&
+        typeof value.signatureHex === "string"
+    );
+}
+
+function isDeviceLinkPackage(value: unknown): value is DeviceLinkPackage {
+    if (!isRecord(value)) return false;
+
+    return (
+        value.schemaVersion === 1 &&
+        isAccountIdentity(value.account) &&
+        isDeviceLinkRequest(value.request) &&
+        isDeviceCertificate(value.certificate)
     );
 }
 
@@ -44,5 +90,34 @@ export async function saveAccountIdentity(
     await AsyncStorage.setItem(
         ACCOUNT_STORAGE_KEY,
         JSON.stringify(identity),
+    );
+}
+
+export async function loadStoredDeviceLinkPackage():
+Promise<DeviceLinkPackage | null> {
+    const stored = await AsyncStorage.getItem(LINK_PACKAGE_STORAGE_KEY);
+
+    if (stored === null) return null;
+
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(stored);
+    } catch {
+        throw new Error("Saved device-link authorization is not valid JSON.");
+    }
+
+    if (!isDeviceLinkPackage(parsed)) {
+        throw new Error("Saved device-link authorization is invalid.");
+    }
+
+    return parsed;
+}
+
+export async function saveDeviceLinkPackage(
+    linkPackage: DeviceLinkPackage,
+): Promise<void> {
+    await AsyncStorage.setItem(
+        LINK_PACKAGE_STORAGE_KEY,
+        JSON.stringify(linkPackage),
     );
 }
