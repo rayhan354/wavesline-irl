@@ -25,6 +25,9 @@ import WavesLineWebLayout from "./WavesLineWebLayout";
 import { loadOrCreateDeviceKey } from "./identity/deviceService";
 import AccountPanel from "./AccountPanel";
 import { colors as themeColors } from "./theme";
+import ContactExchangePanel from "./ContactExchangePanel";
+import { loadAccountIdentity } from "./identity/accountService";
+import type { ContactInvite } from "./identity/contactInvites";
 
 type Screen = "chats" | "topics" | "messages";
 type ChatKind = "dm" | "group";
@@ -33,6 +36,10 @@ type ChatKind = "dm" | "group";
 export type Contact = {
   id: string;
   displayName: string;
+
+  // These fields are absent on older demo contacts. We're using real accounts this time.
+  accountId?: string;
+  rootPublicKeyHex?: string;
 };
 
 export type Message = {
@@ -216,7 +223,7 @@ function AppContent() {
   const [contacts, setContacts] = useState<Contact[]>(initialContacts);
 
   const [isAddingContact, setIsAddingContact] = useState(false);
-  const [newContactName, setNewContactName] = useState("");
+  // const [newContactName, setNewContactName] = useState(""); // this was for demo
 
   const [isCreatingGroup, setIsCreatingGroup] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
@@ -311,12 +318,29 @@ function AppContent() {
     );
   }
 
-  function createContact() {
-    const displayName = newContactName.trim();
-    if (!displayName) return;
+  async function addContactFromInvite(invite: ContactInvite): Promise<void> {
+    const myAccount = await loadAccountIdentity();
 
-    const now = Date.now();
-    const contactId = `demo-contact-${now}`;
+    if (myAccount === null) {
+      throw new Error("Create or link an account before adding contacts.");
+    }
+
+    if (myAccount.accountId === invite.accountId) {
+      throw new Error("That invite belongs to this account.");
+    }
+
+    if (contacts.some((contact) => contact.id === invite.accountId)) {
+      throw new Error("This account is already in your contacts.");
+    }
+
+    // Sort the same two account IDs on both participants' installations.
+    // This gives both sides a matching local conversation identifier.
+    const participantIds = [myAccount.accountId, invite.accountId].sort();
+    const directChatId = `dm-${participantIds.join("-")}`;
+
+    const displayName =
+    invite.displayName || `Contact ${invite.accountId.slice(4, 12)}`;
+
     const initials =
     displayName
     .split(/\s+/)
@@ -326,18 +350,23 @@ function AppContent() {
     .slice(0, 2)
     .toUpperCase() || "??";
 
-    const contact: Contact = { id: contactId, displayName };
+    const contact: Contact = {
+      id: invite.accountId,
+      accountId: invite.accountId,
+      rootPublicKeyHex: invite.rootPublicKeyHex,
+      displayName,
+    };
 
     const newChat: Chat = {
-      id: `dm-${now}`,
+      id: directChatId,
       name: displayName,
       kind: "dm",
-      memberIds: [contactId],
+      memberIds: [invite.accountId],
       initials,
-      color: "#5576C8",
+      color: "#278D82",
       topics: [
         {
-          id: `topic-general-${now}`,
+          id: `topic-general-${directChatId}`,
           title: "General",
           description: "The main conversation",
           messages: [],
@@ -346,9 +375,11 @@ function AppContent() {
     };
 
     setContacts((current) => [...current, contact]);
-    setChats((current) => [newChat, ...current]);
-    setNewContactName("");
-    setIsAddingContact(false);
+    setChats((current) =>
+    current.some((chat) => chat.id === directChatId)
+    ? current
+    : [newChat, ...current],
+    );
   }
 
   function createGroup() {
@@ -525,6 +556,7 @@ function AppContent() {
       <WavesLineWebLayout
       chats={chats}
       onSendMessage={sendWebMessage}
+      onImportContact={addContactFromInvite}
       />
     );
   }
@@ -571,39 +603,7 @@ function AppContent() {
       </View>
 
       {isAddingContact && (
-        <View style={styles.newTopicForm}>
-        <Text style={styles.formLabel}>ADD DEMO CONTACT</Text>
-        <Text style={styles.formHint}>
-        Local placeholder only. No account or network connection is created.
-        </Text>
-
-        <TextInput
-        value={newContactName}
-        onChangeText={setNewContactName}
-        placeholder="Contact display name"
-        placeholderTextColor={colors.mutedText}
-        style={styles.textInput}
-        autoCapitalize="words"
-        returnKeyType="done"
-        onSubmitEditing={createContact}
-        />
-
-        <View style={styles.formButtons}>
-        <Pressable
-        style={styles.secondaryButton}
-        onPress={() => {
-          setIsAddingContact(false);
-          setNewContactName("");
-        }}
-        >
-        <Text style={styles.secondaryButtonText}>Cancel</Text>
-        </Pressable>
-
-        <Pressable style={styles.primaryButton} onPress={createContact}>
-        <Text style={styles.primaryButtonText}>Add contact</Text>
-        </Pressable>
-        </View>
-        </View>
+        <ContactExchangePanel onImportContact={addContactFromInvite} />
       )}
 
       {isCreatingGroup && (

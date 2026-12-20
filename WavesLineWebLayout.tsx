@@ -13,6 +13,8 @@ import {
 import type { Chat, Subtopic } from "./App";
 import AccountPanel from "./AccountPanel";
 import { colors as themeColors } from "./theme";
+import ContactExchangePanel from "./ContactExchangePanel";
+import type { ContactInvite } from "./identity/contactInvites";
 
 type Topic = Chat["topics"][number];
 type Pane = "sessions" | "topics" | "messages";
@@ -25,6 +27,7 @@ type Props = {
         subtopicId: string | null,
         text: string,
     ) => void;
+    onImportContact: (invite: ContactInvite) => Promise<void>;
 };
 
 const colors = {
@@ -44,6 +47,7 @@ const colors = {
 export default function WavesLineWebLayout({
     chats,
     onSendMessage,
+    onImportContact,
 }: Props) {
     const { width } = useWindowDimensions();
     const isWide = width >= 1000;
@@ -186,6 +190,7 @@ export default function WavesLineWebLayout({
             </View>
 
             <ScrollView contentContainerStyle={styles.listContent}>
+              <ContactExchangePanel onImportContact={onImportContact} />
             {chats.map((chat) => {
                 const selected = chat.id === selectedChat?.id;
 

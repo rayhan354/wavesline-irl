@@ -40,3 +40,9 @@ cheat-sheet.txt
 # generated native folders
 /ios
 /android
+
+# Manus's guidelines to deploy the live production of this
+wavesline-live-dm-source.zip
+WAVESLINE_LIVE_MESSAGING.md
+wavesline-live-dm-source/
+.obsidian/
