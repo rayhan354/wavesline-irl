@@ -17,7 +17,10 @@ import {
   SafeAreaView,
 } from "react-native-safe-area-context";
 
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useLocalData } from "./messaging/useLocalData";
+import { useLiveMessaging } from "./messaging/useLiveMessaging";
+import LiveConnectionPanel from "./messaging/LiveConnectionPanel";
+import { deliveryLabel } from "./messaging/protocol";
 
 
 // Import from internal files
@@ -47,6 +50,9 @@ export type Message = {
   author: string;
   text: string;
   time: string;
+  senderAccountId?: string;
+  sentAt?: number;
+  delivery?: "local" | "pending" | "delivered" | "unconfirmed";
 };
 
 export type Subtopic = {
@@ -79,12 +85,11 @@ export type PersistedAppData = {
   contacts: Contact[];
 };
 
-const STORAGE_KEY = "wavesline:local-data:v1";
 
 const initialContacts: Contact[] = [
   { id: "contact-mira", displayName: "Mira" },
-  { id: "contact-jonah", displayName: "Jonah" },
-  { id: "contact-kai", displayName: "Kai" },
+{ id: "contact-jonah", displayName: "Jonah" },
+{ id: "contact-kai", displayName: "Kai" },
 ];
 
 const initialChats: Chat[] = [
@@ -211,16 +216,19 @@ function currentTime(): string {
 }
 
 function AppContent() {
-  const [isHydrated, setIsHydrated] = useState(false);
-  const [chats, setChats] = useState<Chat[]>(initialChats);
+  const { chats, contacts, setChats, isHydrated, storageError, mutate, store } =
+  useLocalData({ chats: initialChats, contacts: initialContacts });
+  const live = useLiveMessaging(store);
+  const [isSending, setIsSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const [screen, setScreen] = useState<Screen>("chats");
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
+  const [selectedSubtopicId, setSelectedSubtopicId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [newTopicTitle, setNewTopicTitle] = useState("");
   const [isAddingTopic, setIsAddingTopic] = useState(false);
 
-  const [contacts, setContacts] = useState<Contact[]>(initialContacts);
 
   const [isAddingContact, setIsAddingContact] = useState(false);
   // const [newContactName, setNewContactName] = useState(""); // this was for demo
@@ -236,6 +244,8 @@ function AppContent() {
   const selectedTopic = selectedChat?.topics.find(
     (topic) => topic.id === selectedTopicId,
   );
+  const selectedSubtopic = selectedTopic?.subtopics?.find((s) => s.id === selectedSubtopicId);
+  const activeThread = selectedSubtopic ?? selectedTopic;
 
   useEffect(() => {
     let active = true;
@@ -258,57 +268,6 @@ function AppContent() {
       active = false;
     };
   }, []);
-
-  useEffect(() => {
-    let stillMounted = true;
-
-    async function loadSavedData() {
-      try {
-        const stored = await AsyncStorage.getItem(STORAGE_KEY);
-
-        if (!stillMounted) return;
-
-        if (stored) {
-          const parsed = JSON.parse(stored) as Partial<PersistedAppData>;
-
-          if (
-            Array.isArray(parsed.chats) &&
-            Array.isArray(parsed.contacts)
-          ) {
-            setChats(parsed.chats);
-            setContacts(parsed.contacts);
-          }
-        }
-      } catch (error) {
-        console.warn("Could not load saved WavesLine data:", error);
-      } finally {
-        if (stillMounted) {
-          setIsHydrated(true);
-        }
-      }
-    }
-
-    void loadSavedData();
-
-    return () => {
-      stillMounted = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isHydrated) return;
-
-    async function saveData() {
-      try {
-        const data: PersistedAppData = { chats, contacts };
-        await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-      } catch (error) {
-        console.warn("Could not save WavesLine data:", error);
-      }
-    }
-
-    void saveData();
-  }, [chats, contacts, isHydrated]);
 
   function toggleGroupMember(contactId: string) {
     setSelectedMemberIds((currentIds) =>
@@ -374,12 +333,16 @@ function AppContent() {
       ],
     };
 
-    setContacts((current) => [...current, contact]);
-    setChats((current) =>
-    current.some((chat) => chat.id === directChatId)
-    ? current
-    : [newChat, ...current],
-    );
+    await mutate((current) => {
+      if (current.contacts.some((c) => c.id === contact.id)) {
+        throw new Error("This account is already in your contacts.");
+      }
+      return {
+        contacts: [...current.contacts, contact],
+        chats: current.chats.some((c) => c.id === directChatId)
+        ? current.chats : [newChat, ...current.chats],
+      };
+    });
   }
 
   function createGroup() {
@@ -428,6 +391,8 @@ function AppContent() {
 
   function openTopic(topic: Topic) {
     setSelectedTopicId(topic.id);
+    setSelectedSubtopicId(null);
+    setSendError(null);
     setScreen("messages");
   }
 
@@ -469,86 +434,30 @@ function AppContent() {
     setScreen("messages");
   }
 
-  function sendMessage() {
-    const text = draft.trim();
-
-    if (!text || !selectedChat || !selectedTopic) {
-      return;
+  async function sendMessage() {
+    if (isSending || !draft.trim() || !selectedChat || !selectedTopic) return;
+    setIsSending(true);
+    setSendError(null);
+    try {
+      await live.send(selectedChat.id, selectedTopic.id, selectedSubtopic?.id ?? null, draft);
+      setDraft("");
+    } catch (error: unknown) {
+      setSendError(error instanceof Error ? error.message : "Could not send message.");
+    } finally {
+      setIsSending(false);
     }
-
-    const message: Message = {
-      id: `message-${Date.now()}`,
-      author: "You",
-      text,
-      time: currentTime(),
-    };
-
-    setChats((previousChats) =>
-    previousChats.map((chat) =>
-    chat.id !== selectedChat.id
-    ? chat
-    : {
-      ...chat,
-      topics: chat.topics.map((topic) =>
-      topic.id !== selectedTopic.id
-      ? topic
-      : { ...topic, messages: [...topic.messages, message] },
-      ),
-    },
-    ),
-    );
-
-    setDraft("");
   }
 
-  function sendWebMessage(
-    chatId: string,
-    topicId: string,
-    subtopicId: string | null,
-    text: string,
-  ) {
-    const message = {
-      id: `message-${Date.now()}`,
-      author: "You",
-      text,
-      time: new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-    };
-
-    setChats((current) =>
-    current.map((chat) => {
-      if (chat.id !== chatId) return chat;
-
-      return {
-        ...chat,
-        topics: chat.topics.map((topic) => {
-          if (topic.id !== topicId) return topic;
-
-          if (subtopicId === null) {
-            return {
-              ...topic,
-              messages: [...topic.messages, message],
-            };
-          }
-
-          return {
-            ...topic,
-            subtopics: (topic.subtopics ?? []).map((subtopic) =>
-            subtopic.id === subtopicId
-            ? { ...subtopic, messages: [...subtopic.messages, message] }
-            : subtopic,
-            ),
-          };
-        }),
-      };
-    }),
-    );
+  function sendWebMessage(chatId: string, topicId: string, subtopicId: string | null, text: string) {
+    return live.send(chatId, topicId, subtopicId, text);
   }
 
   if (!isHydrated) {
-    return null;
+    return (
+      <SafeAreaView style={styles.safeArea}>
+      <Text style={styles.pageSubtitle}>{storageError ?? "Loading saved conversations…"}</Text>
+      </SafeAreaView>
+    );
   }
 
   if (Platform.OS === "web") {
@@ -557,6 +466,9 @@ function AppContent() {
       chats={chats}
       onSendMessage={sendWebMessage}
       onImportContact={addContactFromInvite}
+      liveState={live.state}
+      storageError={storageError}
+      connectionPanel={<LiveConnectionPanel contacts={contacts} controller={live.controller} state={live.state} />}
       />
     );
   }
@@ -580,6 +492,8 @@ function AppContent() {
 
       <ScrollView contentContainerStyle={styles.listContent}>
       <AccountPanel />
+      <LiveConnectionPanel contacts={contacts} controller={live.controller} state={live.state} />
+      {storageError && <Text style={styles.formHint}>Storage error: {storageError}</Text>}
       <View style={styles.actionRow}>
       <Pressable
       style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}
@@ -705,7 +619,7 @@ function AppContent() {
       </ScrollView>
 
       <Text style={styles.footerNote}>
-      Demo data only · {initialContacts.length} demo contacts · messages are not sent to other people
+      Live DMs require a connection · demo chats and groups remain local
       </Text>
       </View>
       </SafeAreaView>
@@ -735,11 +649,19 @@ function AppContent() {
 
       <ScrollView contentContainerStyle={styles.listContent}>
       {selectedChat.topics.map((topic) => (
-        <TopicCard
-        key={topic.id}
-        topic={topic}
-        onPress={() => openTopic(topic)}
-        />
+        <View key={topic.id}>
+        <TopicCard topic={topic} onPress={() => openTopic(topic)} />
+        {(topic.subtopics ?? []).map((subtopic) => (
+          <View key={subtopic.id} style={{ marginLeft: 20 }}>
+          <TopicCard topic={subtopic} onPress={() => {
+            setSelectedTopicId(topic.id);
+            setSelectedSubtopicId(subtopic.id);
+            setSendError(null);
+            setScreen("messages");
+          }} />
+          </View>
+        ))}
+        </View>
       ))}
 
       {isAddingTopic ? (
@@ -800,20 +722,22 @@ function AppContent() {
 
     <View style={styles.conversationHeader}>
     <Text style={styles.eyebrow}>{selectedChat.name}</Text>
-    <Text style={styles.conversationTitle}>{selectedTopic.title}</Text>
-    <Text style={styles.pageSubtitle}>{selectedTopic.description}</Text>
+    <Text style={styles.conversationTitle}>{activeThread?.title}</Text>
+    <Text style={styles.pageSubtitle}>{activeThread?.description}</Text>
+    <Text style={styles.formHint}>{live.state.detail}</Text>
+    {(sendError || storageError) && <Text style={styles.formHint}>{sendError || storageError}</Text>}
     </View>
 
     <ScrollView
     style={styles.messageList}
     contentContainerStyle={styles.messageListContent}
     >
-    {selectedTopic.messages.length === 0 ? (
+    {(activeThread?.messages.length ?? 0) === 0 ? (
       <Text style={styles.emptyMessages}>
       This topic is empty. Send the first message.
       </Text>
     ) : (
-      selectedTopic.messages.map((message) => {
+      activeThread?.messages.map((message) => {
         const isOwnMessage = message.author === "You";
 
         return (
@@ -842,7 +766,7 @@ function AppContent() {
             isOwnMessage && styles.ownMessageTime,
           ]}
           >
-          {message.time}
+          {message.time}{deliveryLabel(message) ? ` · ${deliveryLabel(message)}` : ""}
           </Text>
           </View>
           </View>
@@ -855,6 +779,7 @@ function AppContent() {
     <TextInput
     value={draft}
     onChangeText={setDraft}
+    editable={!isSending}
     placeholder="Write a message…"
     placeholderTextColor={colors.mutedText}
     style={styles.composerInput}
@@ -867,7 +792,8 @@ function AppContent() {
       styles.sendButton,
       !draft.trim() && styles.sendButtonDisabled,
     ]}
-    onPress={sendMessage}
+    disabled={isSending || !draft.trim()}
+    onPress={() => void sendMessage()}
     >
     <Text style={styles.sendButtonText}>↑</Text>
     </Pressable>

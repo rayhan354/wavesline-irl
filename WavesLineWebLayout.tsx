@@ -1,5 +1,8 @@
 // Import modules
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
+import type { LiveState } from "./messaging/livePeer";
+import { deliveryLabel } from "./messaging/protocol";
 import {
     Pressable,
     ScrollView,
@@ -21,12 +24,15 @@ type Pane = "sessions" | "topics" | "messages";
 
 type Props = {
     chats: Chat[];
+    connectionPanel: ReactNode;
+    liveState: LiveState;
+    storageError: string | null;
     onSendMessage: (
         chatId: string,
         topicId: string,
         subtopicId: string | null,
         text: string,
-    ) => void;
+    ) => Promise<void>;
     onImportContact: (invite: ContactInvite) => Promise<void>;
 };
 
@@ -48,6 +54,9 @@ export default function WavesLineWebLayout({
     chats,
     onSendMessage,
     onImportContact,
+    connectionPanel,
+    liveState,
+    storageError,
 }: Props) {
     const { width } = useWindowDimensions();
     const isWide = width >= 1000;
@@ -63,6 +72,8 @@ export default function WavesLineWebLayout({
     );
     const [activePane, setActivePane] = useState<Pane>("sessions");
     const [draft, setDraft] = useState("");
+    const [isSending, setIsSending] = useState(false);
+    const [sendError, setSendError] = useState<string | null>(null);
 
     const selectedChat =
     chats.find((chat) => chat.id === selectedChatId) ?? chats[0];
@@ -114,19 +125,19 @@ export default function WavesLineWebLayout({
         }
     }
 
-    function sendDraft() {
+    async function sendDraft() {
         const text = draft.trim();
-
-        if (!text || !selectedChat || !selectedTopic) return;
-
-        onSendMessage(
-            selectedChat.id,
-            selectedTopic.id,
-            selectedSubtopic?.id ?? null,
-            text,
-        );
-
-        setDraft("");
+        if (isSending || !text || !selectedChat || !selectedTopic) return;
+        setIsSending(true);
+        setSendError(null);
+        try {
+            await onSendMessage(selectedChat.id, selectedTopic.id, selectedSubtopic?.id ?? null, text);
+            setDraft("");
+        } catch (error: unknown) {
+            setSendError(error instanceof Error ? error.message : "Could not send message.");
+        } finally {
+            setIsSending(false);
+        }
     }
 
     const showSessions = isWide || activePane === "sessions";
@@ -134,7 +145,7 @@ export default function WavesLineWebLayout({
     const showMessages = isWide || activePane === "messages";
 
     return (
-        <View style={styles.app}>
+        <View style={[styles.app, !isWide && { flexDirection: "column" }]}>
         {!isWide && (
             <View style={styles.mobileNav}>
             {(
@@ -182,15 +193,15 @@ export default function WavesLineWebLayout({
             </View>
             </View>
 
-            <AccountPanel />
-
             <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>SESSIONS</Text>
             <Text style={styles.sectionCount}>{chats.length}</Text>
             </View>
 
             <ScrollView contentContainerStyle={styles.listContent}>
-              <ContactExchangePanel onImportContact={onImportContact} />
+            <AccountPanel />
+            {connectionPanel}
+            <ContactExchangePanel onImportContact={onImportContact} />
             {chats.map((chat) => {
                 const selected = chat.id === selectedChat?.id;
 
@@ -277,7 +288,7 @@ export default function WavesLineWebLayout({
                         </Text>
                         </View>
                         <Text style={styles.topicCount}>
-                        {topic.subtopics?.length ?? 0}
+                        {topic.messages.length}
                         </Text>
                         </Pressable>
 
@@ -386,7 +397,7 @@ export default function WavesLineWebLayout({
                             </Text>
                         )}
                         <Text style={styles.messageText}>{message.text}</Text>
-                        <Text style={styles.messageTime}>{message.time}</Text>
+                        <Text style={styles.messageTime}>{message.time}{deliveryLabel(message) ? ` · ${deliveryLabel(message)}` : ""}</Text>
                         </View>
                         </View>
                     );
@@ -402,10 +413,12 @@ export default function WavesLineWebLayout({
             placeholderTextColor={colors.muted}
             style={styles.composerInput}
             multiline
-            onSubmitEditing={sendDraft}
+            editable={!isSending}
+            onSubmitEditing={() => void sendDraft()}
             />
             <Pressable
-            onPress={sendDraft}
+            disabled={isSending || !draft.trim()}
+            onPress={() => void sendDraft()}
             style={[
                 styles.sendButton,
                 !draft.trim() && styles.sendButtonDisabled,
@@ -416,7 +429,8 @@ export default function WavesLineWebLayout({
             </View>
 
             <Text style={styles.securityNote}>
-            LOCAL DEMO · Messages are not sent to another device yet
+            {sendError || storageError || liveState.detail}
+            {" · Demo chats and groups remain local"}
             </Text>
             </View>
         )}

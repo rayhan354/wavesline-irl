@@ -53,7 +53,7 @@ export default function ContactExchangePanel({ onImportContact }: Props) {
             const invite = await parseContactInviteJson(incomingJson);
             await onImportContact(invite);
             setIncomingJson("");
-            setNotice("Contact added. Their messages are not connected yet.");
+            setNotice("Contact added. Use Live connection to start messaging.");
         } catch (actionError: unknown) {
             setError(
                 actionError instanceof Error
@@ -69,8 +69,8 @@ export default function ContactExchangePanel({ onImportContact }: Props) {
         <View style={styles.card}>
         <Text style={styles.title}>CONTACT EXCHANGE</Text>
         <Text style={styles.body}>
-        Exchange public account invites manually. No server or message delivery
-        is used.
+        Exchange public account invites manually, then use Live connection
+        to start messaging.
         </Text>
 
         <Pressable

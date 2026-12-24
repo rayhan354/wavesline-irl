@@ -151,6 +151,7 @@ Promise<DeviceLinkRequest> {
 
 export async function verifyDeviceLinkRequest(
     request: DeviceLinkRequest,
+    enforceFreshness = true,
 ): Promise<boolean> {
     try {
         if (
@@ -163,7 +164,7 @@ export async function verifyDeviceLinkRequest(
 
         const age = Date.now() - request.requestedAt;
 
-        if (age > MAX_REQUEST_AGE_MS || age < -ALLOWED_FUTURE_SKEW_MS) {
+        if (enforceFreshness && (age > MAX_REQUEST_AGE_MS || age < -ALLOWED_FUTURE_SKEW_MS)) {
             return false;
         }
 
@@ -346,7 +347,9 @@ Promise<AccountIdentity | null> {
         localDeviceKey === null ||
         localDeviceKey.publicKeyHex.toLowerCase() !==
         linkPackage.request.devicePublicKeyHex.toLowerCase() ||
-        !(await verifyDeviceLinkRequest(linkPackage.request)) ||
+        // An already approved certificate does not expire with its original request.
+        // Initial approval/import still enforce the 30-minute freshness window.
+        !(await verifyDeviceLinkRequest(linkPackage.request, false)) ||
         !(await verifyDeviceCertificate(
             linkPackage.certificate,
             linkPackage.account,
